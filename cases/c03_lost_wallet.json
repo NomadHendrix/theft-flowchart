@@ -1,0 +1,31 @@
+{
+  "id": "c03",
+  "title": "路上の落とし物",
+  "facts": "Xは歩道に落ちていた財布を拾い、中の現金を自分のものにした。財布は前日から同じ場所に落ちていたことがXにも分かっており、落とし主は近くにいなかった。",
+  "stub_answers": {
+    "zaibutsu": 0.99,
+    "not_realty": 0.99,
+    "owned_by_other": 0.98,
+    "possessed_by_other": 0.08,
+    "actor_possessed": 0.03,
+    "robbery_means": 0.02,
+    "fraud_means": 0.03,
+    "taking_started": 0.97,
+    "taking_completed": 0.95,
+    "knowledge": 0.95,
+    "exclusion_intent": 0.93,
+    "utilization_intent": 0.92,
+    "justification": 0.03,
+    "under14": 0.02,
+    "insanity": 0.03,
+    "diminished": 0.05,
+    "relative_close": 0.02,
+    "relative_other": 0.02
+  },
+  "expected": {
+    "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "actor_possessed"],
+    "terminal": "X_254",
+    "contested": [],
+    "flags": []
+  }
+}

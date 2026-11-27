@@ -1,0 +1,30 @@
+{
+  "id": "c04",
+  "title": "自転車の一時使用（排除意思が争点）",
+  "facts": "Xは駅の駐輪場にあったYの自転車を無断で乗り出し、約30分後に元の場所へ戻すつもりで、実際に30分後に戻した。XとYは親族ではなく、Xは30歳で精神の障害はない。",
+  "stub_answers": {
+    "zaibutsu": 0.99,
+    "not_realty": 0.99,
+    "owned_by_other": 0.98,
+    "possessed_by_other": 0.97,
+    "robbery_means": 0.02,
+    "fraud_means": 0.03,
+    "taking_started": 0.97,
+    "taking_completed": 0.95,
+    "knowledge": 0.95,
+    "exclusion_intent": 0.45,
+    "utilization_intent": 0.92,
+    "justification": 0.03,
+    "under14": 0.02,
+    "insanity": 0.03,
+    "diminished": 0.05,
+    "relative_close": 0.02,
+    "relative_other": 0.02
+  },
+  "expected": {
+    "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "robbery_means", "fraud_means", "taking_started", "taking_completed", "knowledge", "exclusion_intent", "utilization_intent", "justification", "under14", "insanity", "diminished", "relative_close", "relative_other"],
+    "terminal": "T_THEFT",
+    "contested": ["exclusion_intent"],
+    "flags": []
+  }
+}
