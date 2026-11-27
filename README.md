@@ -183,6 +183,12 @@ python3 theft_flow.py run --stub --json cases/c02_bench.json
 python3 theft_flow.py run --live cases/c02_bench.json
 ```
 
-## ライセンス（未定）
+## ライセンス
 
-候補として、コードは MIT または Apache-2.0、文章（README・ノード文）は CC BY 4.0 を挙げます。決定はリポジトリの所有者が行います。現時点では LICENSE ファイルはありません。
+Copyright 2026 NomadHendrix
+
+- コード（`theft_flow.py`、`tests/`）: Apache License 2.0（[LICENSE](LICENSE)、[NOTICE](NOTICE)）
+- 文章・データ（`README.md`、`REFERENCES.md`、`PLAN.md`、`flowchart.json`、`cases/`）:
+  CC BY 4.0（[LICENSE-CC-BY-4.0](LICENSE-CC-BY-4.0)）
+
+法令の条文と裁判所の判決は著作権法13条により権利の目的とならず、上記のライセンスの対象ではない。
