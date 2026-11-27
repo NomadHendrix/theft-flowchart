@@ -19,10 +19,11 @@
     "insanity": 0.03,
     "diminished": 0.05,
     "relative_close": 0.02,
-    "relative_other": 0.02
+    "relative_other": 0.02,
+    "relative_mixed": 0.02
   },
   "expected": {
-    "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "robbery_means", "fraud_means", "taking_started", "taking_completed", "knowledge", "exclusion_intent", "utilization_intent", "justification", "under14", "insanity", "diminished", "relative_close", "relative_other"],
+    "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "robbery_means", "fraud_means", "taking_started", "taking_completed", "knowledge", "exclusion_intent", "utilization_intent", "justification", "under14", "insanity", "diminished", "relative_close", "relative_other", "relative_mixed"],
     "terminal": "T_THEFT",
     "contested": [],
     "flags": []

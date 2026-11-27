@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -17,7 +18,9 @@ QKEYS = ("id", "kind", "label", "question", "criteria", "yes", "no", "if_contest
 TKEYS = ("id", "kind", "category", "label", "text", "statutes", "sources")
 CATS = ("path_end", "exit", "not_established", "special")
 STATUS_JA = {"primary": "原典確認", "secondary": "二次資料のみ", "statute": "法令"}
+JA = {"yes": "はい", "no": "いいえ", "contested": "争いあり"}
 LIVE_NOTICE = "注意: 事実テキストは Jev の外部APIへ送信されます。架空の事実だけを使ってください。"
+ERR_CODE = re.compile(r"^[a-z0-9_]{1,40}$")
 
 
 def load(path=FLOWCHART):
@@ -128,7 +131,8 @@ def run(fc, facts, ask):
         taken = node["if_contested"] if d == "contested" else d
         other = "no" if taken == "yes" else "yes"
         if d == "contested":
-            contested.append({"node": nid, "p": p, "assumed": taken, "alternative": node[other]})
+            contested.append({"node": nid, "p": p, "assumed": taken, "alternative": node[other],
+                              "alternative_flag": node.get("flags", {}).get(other)})
         if node.get("flags", {}).get(taken):
             flags.append(node["flags"][taken])
         path.append({"node": nid, "p": p, "decision": d, "taken": taken})
@@ -148,19 +152,36 @@ def jev_ask(state, node):
     req = {"state": state, "questions": [{"id": node["id"], "type": "noul",
                                           "instructions": node["question"],
                                           "criteria": node["criteria"]}]}
-    proc = subprocess.run(JEV_CMD, input=json.dumps(req, ensure_ascii=False),
-                          capture_output=True, text=True, timeout=JEV_TIMEOUT)
+    try:
+        proc = subprocess.run(JEV_CMD, input=json.dumps(req, ensure_ascii=False),
+                              capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=JEV_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("jev: timeout")
+    except FileNotFoundError:
+        raise RuntimeError("jev: not_found")
+    except OSError:
+        raise RuntimeError("jev: os_error")
     try:
         out = json.loads(proc.stdout or "{}")
     except ValueError:
-        out = {}
-    if proc.returncode != 0 or "error" in out:
-        code = out.get("error", "exit %s" % proc.returncode) if isinstance(out, dict) else "bad_output"
-        raise RuntimeError("jev: " + str(code))
-    try:
-        p = float(out["answers"][node["id"]]["noul"])
-    except (KeyError, TypeError, ValueError):
+        out = None
+    if not isinstance(out, dict):
+        if proc.returncode != 0:
+            raise RuntimeError("jev: exit %d" % proc.returncode)
         raise RuntimeError("jev: bad_output")
+    if proc.returncode != 0 or "error" in out:
+        code = out.get("error")
+        if not isinstance(code, str) or not ERR_CODE.match(code):
+            code = "error" if "error" in out else "exit %d" % proc.returncode
+        raise RuntimeError("jev: " + code)
+    try:
+        v = out["answers"][node["id"]]["noul"]
+    except (KeyError, TypeError):
+        raise RuntimeError("jev: bad_output")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise RuntimeError("jev: bad_output")
+    p = float(v)
     if not 0 <= p <= 1:
         raise RuntimeError("jev: out_of_range")
     return p
@@ -219,7 +240,82 @@ def compare(result, expected):
     return out
 
 
+def validate_case(case, fc, need_stub):
+    if not isinstance(case, dict):
+        return ["case must be a JSON object"]
+    errs = []
+    by = {n["id"]: n for n in fc["nodes"]}
+    for k in ("id", "facts"):
+        if not isinstance(case.get(k), str) or not case.get(k).strip():
+            errs.append("%s must be a non-empty string" % k)
+    exp = case.get("expected")
+    if not isinstance(exp, dict):
+        errs.append("expected must be an object")
+    else:
+        path = exp.get("path")
+        if not isinstance(path, list) or not all(isinstance(x, str) and x in by for x in path):
+            errs.append("expected.path must be a list of node ids")
+        t = exp.get("terminal")
+        if not isinstance(t, str) or by.get(t, {}).get("kind") != "terminal":
+            errs.append("expected.terminal must be a terminal id")
+        for k in ("contested", "flags"):
+            v = exp.get(k)
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                errs.append("expected.%s must be a list of strings" % k)
+    if need_stub:
+        sa = case.get("stub_answers")
+        if not isinstance(sa, dict) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in sa.values()):
+            errs.append("stub_answers must be an object of numbers")
+    return errs
+
+
+def _source_line(sid, s):
+    head = " ".join(x for x in (s.get("court"), s.get("date"), s.get("type")) if x)
+    parts = [x for x in (head, s.get("case_no"), s.get("reporter")) if x]
+    return "  - %s: %s（%s） %s" % (sid, " ".join(parts), STATUS_JA.get(s.get("status"), "—"), s["url"])
+
+
+def report(fc, result):
+    by = {n["id"]: n for n in fc["nodes"]}
+    term = by[result["terminal"]]
+    lines = ["事例: %s（%s）" % (result.get("case", "—"), result.get("mode", "—")),
+             "終点: " + result["terminal_label"],
+             "  " + result["terminal_text"],
+             "  条文: " + "、".join(term["statutes"]),
+             "経路:"]
+    for i, s in enumerate(result["path"], 1):
+        lines.append("  %d. %s: p=%.2f %s → %s" % (
+            i, by[s["node"]]["label"], s["p"], JA[s["decision"]], JA[s["taken"]]))
+    lines.append("争いあり:" + ("" if result["contested"] else " なし"))
+    for c in result["contested"]:
+        n = by[c["node"]]
+        alt = by[c["alternative"]]["label"]
+        if c.get("alternative_flag"):
+            alt += "（" + c["alternative_flag"] + "）"
+        lines.append("  - %s（p=%.2f）: 「%s」と仮定して進んだ。反対なら → %s" % (
+            n["label"], c["p"], JA[c["assumed"]], alt))
+        lines.append("    条文: " + "、".join(n["statutes"]))
+        lines.append("    注: " + n["note"])
+        lines.append("    出典: " + "、".join(n["sources"]))
+    if result["flags"]:
+        lines.append("付記: " + "、".join(result["flags"]))
+    seen = []
+    for sids in result["citations"].values():
+        for sid in sids:
+            if sid not in seen:
+                seen.append(sid)
+    lines.append("出典:")
+    for sid in seen:
+        lines.append(_source_line(sid, fc["sources"][sid]))
+    lines.append("注意: 本ツールは成否を判定しない。法的助言ではない。")
+    return "\n".join(lines)
+
+
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="theft_flow.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("validate")
@@ -231,6 +327,7 @@ def main(argv=None):
     mode = rn.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stub", action="store_true")
     mode.add_argument("--live", action="store_true")
+    rn.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
     if args.cmd == "validate":
@@ -268,8 +365,18 @@ def main(argv=None):
         for e in errs:
             print(e, file=sys.stderr)
         return 1
-    with open(args.case, encoding="utf-8") as f:
-        case = json.load(f)
+    try:
+        with open(args.case, encoding="utf-8") as f:
+            case = json.load(f)
+    except (OSError, ValueError) as e:
+        print("case file error: %s: %s" % (os.path.basename(args.case), type(e).__name__),
+              file=sys.stderr)
+        return 2
+    cerrs = validate_case(case, fc, not args.live)
+    if cerrs:
+        for e in cerrs:
+            print("case invalid: " + e, file=sys.stderr)
+        return 2
     if args.live:
         print(LIVE_NOTICE, file=sys.stderr)
         ask = jev_ask
@@ -285,7 +392,10 @@ def main(argv=None):
         return 3
     result["case"] = case["id"]
     result["mode"] = "live" if args.live else "stub"
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(report(fc, result))
     mismatches = compare(result, case["expected"])
     if args.live:
         for m in mismatches:

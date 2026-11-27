@@ -1,0 +1,31 @@
+{
+  "id": "c09",
+  "title": "親族関係の種類が混在（叔父の物を同居の母が保管）",
+  "facts": "Xは、別居している叔父Yが所有し、Xと同居しているXの母が預かって自宅で保管していた現金1万円を、無断で持ち出して自分の買い物に使った。Xは30歳で精神の障害はない。",
+  "stub_answers": {
+    "zaibutsu": 0.99,
+    "not_realty": 0.99,
+    "owned_by_other": 0.98,
+    "possessed_by_other": 0.97,
+    "robbery_means": 0.02,
+    "fraud_means": 0.03,
+    "taking_started": 0.97,
+    "taking_completed": 0.95,
+    "knowledge": 0.95,
+    "exclusion_intent": 0.93,
+    "utilization_intent": 0.92,
+    "justification": 0.03,
+    "under14": 0.02,
+    "insanity": 0.03,
+    "diminished": 0.05,
+    "relative_close": 0.05,
+    "relative_other": 0.05,
+    "relative_mixed": 0.95
+  },
+  "expected": {
+    "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "robbery_means", "fraud_means", "taking_started", "taking_completed", "knowledge", "exclusion_intent", "utilization_intent", "justification", "under14", "insanity", "diminished", "relative_close", "relative_other", "relative_mixed"],
+    "terminal": "T_KIN_MIXED",
+    "contested": [],
+    "flags": []
+  }
+}

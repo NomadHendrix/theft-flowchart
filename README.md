@@ -14,7 +14,9 @@
 
 ## 仕組み
 
-`flowchart.json` が唯一の情報源です。閾値は `yes_min` 0.75、`no_max` 0.25 で、その間は「争いあり」になります。争いありの分岐では `if_contested` の分岐を仮定して進み、反対の分岐先を代替経路として記録します。
+`flowchart.json` が唯一の情報源です。閾値は `yes_min` 0.75、`no_max` 0.25 で、その間は「争いあり」になります。争いありの分岐では `if_contested` の分岐を仮定して進み、反対の分岐先を代替経路として記録します。「はい」「いいえ」の分岐先が同じノード（`taking_completed`・`diminished`）では、反対の分岐でつく付記（未遂・心神耗弱）を `alternative_flag` として記録します。
+
+`run` は既定で日本語の報告（経路と各分岐の確率、争いありの点の条文・注・代替経路、出典の URL）を表示し、`--json` を付けると JSON を出力します。
 
 ## フローチャート
 
@@ -77,7 +79,10 @@ flowchart TD
   relative_close -->|いいえ| relative_other
   relative_other{"その他の親族か（244条2項）"}
   relative_other -->|はい| T_COMPLAINT
-  relative_other -->|いいえ| T_THEFT
+  relative_other -->|いいえ| relative_mixed
+  relative_mixed{"親族関係の種類が混在するか（244条）"}
+  relative_mixed -->|はい| T_KIN_MIXED
+  relative_mixed -->|いいえ| T_THEFT
   T_THEFT(["窃盗罪（235条）検討経路の終点"])
   T_NOT_ZAIBUTSU(["財物にあたらない"])
   X_235_2(["不動産侵奪罪（235条の2）へ"])
@@ -95,6 +100,7 @@ flowchart TD
   T_INSANE(["心神喪失（39条1項）"])
   T_EXEMPT(["刑の免除（244条1項）"])
   T_COMPLAINT(["親告罪（244条2項）"])
+  T_KIN_MIXED(["親族関係の種類が混在（244条・未解決）"])
 ```
 <!-- END GENERATED: mermaid -->
 
@@ -114,13 +120,22 @@ flowchart TD
 | C_H16_1130 | 最高裁判所第二小法廷 平成16年11月30日 決定 | 平成16(あ)761 | 刑集58巻8号1005頁 | 原典確認 | https://www.courts.go.jp/hanrei/50087/detail2/index.html |
 | C_S40_0309 | 最高裁判所第二小法廷 昭和40年3月9日 決定 | 昭和39(あ)2131 | 刑集19巻2号69頁 | 原典確認 | https://www.courts.go.jp/hanrei/51760/detail2/index.html |
 | C_H20_0218 | 最高裁判所第一小法廷 平成20年2月18日 決定 | 平成19(あ)1230 | 刑集62巻2号37頁 | 原典確認 | https://www.courts.go.jp/hanrei/35770/detail2/index.html |
-| C_T04_0521 | 大審院 大正4年5月21日 判決 | — | 刑録21輯663頁（二次資料の記載。原典未照合） | 二次資料のみ | https://law-lib.jp/subjects/3/precedents/1288 |
+| C_T04_0521 | 大審院 大正4年5月21日 判決 | — | 刑録21輯663頁（二次資料の記載。原典未照合） | 二次資料のみ | https://hdl.handle.net/2115/91417 |
 | C_H06_0719 | 最高裁判所第二小法廷 平成6年7月19日 決定 | — | — | 二次資料のみ | https://law-lib.jp/subjects/3/precedents/1290 |
 <!-- END GENERATED: sources -->
 
 ## 先行研究
 
-本リポジトリは手法の新規性を主張しません。法律論理流れ図（吉野一らの研究、1980年代）、PROLEG（刑法への適用を含む）、Herrmann & Breitinger (2026)、von Cossel の Rulemapping (2026) が近い先行例です。詳しくは [REFERENCES.md](REFERENCES.md) を参照してください。
+本リポジトリは手法の新規性を主張しません。近い先行例は次のとおりです（詳細と出典は [REFERENCES.md](REFERENCES.md)）。
+
+- 法律論理流れ図: 加賀山茂（1986）は、吉野一らが民法の契約法を論理式と「法律論理流れ図」で表し、質疑応答で権利義務を明らかにするシステムを研究していたことを紹介しています。
+- PROLEG: 佐藤健らが日本民法の要件事実論を PROLOG で実装した法的推論システムで（JURISIN 2010 ほか）、西貝吉晃・佐藤健（2020）が刑法への適用を論じています。
+- Herrmann & Breitinger (2026): 刑法の検討順序を評価ノードで表し、意味判断は各ノードで局所的に行い、順序は言語モデルではなく制約モデルが管理する構想で、実装と実証評価は今後の課題とされています。
+- von Cossel (2026) の Rulemapping: 決定的な論理の骨組みを保ち、モデルの判断を開かれた要件に限る方式を、オンラインのヘイトスピーチを題材に検討しています。
+
+## 実行例の観察
+
+2026-11-27 に c02（ベンチの置き忘れ）を `--live` で一度実行したところ、`possessed_by_other` の確率は 0.75 で、閾値 `yes_min` とちょうど同じ値だったため「はい」と判定され、スタブで想定した「争いあり」にはなりませんでした。閾値はこの一回の結果に合わせて変更していません。Jev の推定は実行ごとに変わりうるため、報告に表示される各分岐の確率もあわせて確認してください。
 
 ## 限界
 
@@ -130,8 +145,13 @@ flowchart TD
 - 各ノードの確率は Jev の推定であり、判例の結論ではない
 - 争いありの閾値は恣意的である
 - 一つの分岐ずつ独立に尋ねるため、分岐間の整合は保証されない
+- 所有者・占有者の双方と親族関係があり、その種類が異なる場合（244条1項と2項の混在）の扱いは、確認できた資料からは定まらないため、専用の終点（結論なし）に分けている
 
 ## 検証方法
+
+```
+python3 -m py_compile theft_flow.py tests/test_theft_flow.py
+```
 
 ```
 python3 theft_flow.py validate
@@ -142,11 +162,25 @@ python3 -m unittest discover -s tests -v
 ```
 
 ```
+for f in cases/*.json; do python3 theft_flow.py run --stub "$f" > /dev/null || echo "NG: $f"; done
+```
+
+```
 python3 theft_flow.py readme --check
 ```
 
 ```
 python3 theft_flow.py run --stub cases/c02_bench.json
+```
+
+```
+python3 theft_flow.py run --stub --json cases/c02_bench.json
+```
+
+`run --live` には、外部の `jev` CLI と Jev の API キーの設定が必要です（どちらも本リポジトリには含まれません）。事実テキストは外部 API に送信されるため、架空の事実だけを使ってください。
+
+```
+python3 theft_flow.py run --live cases/c02_bench.json
 ```
 
 ## ライセンス（未定）

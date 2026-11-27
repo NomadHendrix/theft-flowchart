@@ -20,7 +20,8 @@
     "insanity": 0.03,
     "diminished": 0.05,
     "relative_close": 0.02,
-    "relative_other": 0.02
+    "relative_other": 0.02,
+    "relative_mixed": 0.02
   },
   "expected": {
     "path": ["zaibutsu", "not_realty", "owned_by_other", "possessed_by_other", "actor_possessed"],
