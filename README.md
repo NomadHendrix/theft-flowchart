@@ -208,10 +208,4 @@ python3 theft_flow.py run --live cases/c02_bench.json
 
 ## ライセンス
 
-Copyright 2026 NomadHendrix
-
-- コード（`theft_flow.py`、`tests/`）: Apache License 2.0（[LICENSE](LICENSE)、[NOTICE](NOTICE)）
-- 文章・データ（`README.md`、`REFERENCES.md`、`PLAN.md`、`flowchart.json`、`cases/`）:
-  CC BY 4.0（[LICENSE-CC-BY-4.0](LICENSE-CC-BY-4.0)）
-
-法令の条文と裁判所の判決は著作権法13条により権利の目的とならず、上記のライセンスの対象ではない。
+本リポジトリのコード・文章・データは、CC0 1.0 Universal（[LICENSE](LICENSE)）の下でパブリックドメインに提供します。法令の条文と裁判所の判決は著作権法13条により権利の目的とならず、この対象ではありません。
