@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import theft_flow as tf  # noqa: E402
 
-ALLOWED = {"argparse", "ast", "io", "json", "os", "re", "subprocess", "sys", "tempfile", "unittest", "theft_flow"}
+ALLOWED = {"http", "math", "argparse", "ast", "io", "json", "os", "re", "subprocess", "sys", "tempfile", "time", "unittest", "theft_flow"}
 EMAIL_RE = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
 SECRET_RE = r"api[_-]?key\s*[:=]|sk-[A-Za-z0-9]{16}|" + "/" + "Users" + "/"
 
@@ -122,6 +122,187 @@ class TheftFlowTests(unittest.TestCase):
         with open(tf.README, encoding="utf-8") as f:
             readme_text = f.read()
         self.assertEqual(tf.render_readme(readme_text, self.fc), readme_text)
+
+    @unittest.mock.patch("theft_flow.http.client.HTTPConnection")
+    def test_nemotron_success(self, connection):
+        node = tf.load()["nodes"][0]
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({"model": "decision",
+                                                 "answers": {node["id"]: {"noul": 0.8}}})
+        with unittest.mock.patch.dict(os.environ, {"THEFT_NEMOTRON_PORT": "1234"}):
+            self.assertEqual(tf.nemotron_ask("facts", node), 0.8)
+        self.assertEqual(connection.call_args.args, ("127.0.0.1", 1234))
+        call = connection.return_value.request.call_args
+        self.assertEqual(call.args, ("POST", "/v1/systemone"))
+        self.assertEqual(json.loads(call.kwargs["body"]), {
+            "model": "decision", "state": {"evidence": "facts"},
+            "questions": {node["id"]: {"type": "noul", "instructions": node["question"],
+                                       "criteria": node["criteria"]}}})
+
+    @unittest.mock.patch("theft_flow.http.client.HTTPConnection")
+    def test_nemotron_errors(self, connection):
+        node = tf.load()["nodes"][0]
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 503
+        with self.assertRaisesRegex(RuntimeError, "^nemotron: HTTP 503"):
+            tf.nemotron_ask("facts", node)
+        response.status = 200
+        for value in (-1, 1.1, float("nan"), True, "0.8"):
+            response.read.return_value = json.dumps({"model": "decision",
+                                                     "answers": {node["id"]: {"noul": value}}})
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "^nemotron:"):
+                tf.nemotron_ask("facts", node)
+        for error in (ConnectionRefusedError, TimeoutError):
+            conn.request.side_effect = error
+            with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, "^nemotron:"):
+                tf.nemotron_ask("facts", node)
+
+    @unittest.mock.patch("theft_flow.http.client.HTTPConnection")
+    def test_nemotron_ask_batch_chunks(self, connection):
+        qnodes = [n for n in self.fc["nodes"] if n["kind"] == "question"]
+        chunks = [qnodes[i:i + 6] for i in range(0, len(qnodes), 6)]
+        payloads = []
+        for chunk in chunks:
+            answers = {n["id"]: {"noul": 0.25} for n in chunk}
+            payloads.append(json.dumps({"model": "decision", "answers": answers}).encode())
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = payloads
+
+        out = tf.nemotron_ask_batch(self.fc, "facts", host="localhost", port="9999")
+        self.assertEqual(out, {n["id"]: 0.25 for n in qnodes})
+        self.assertEqual(len(out), len(qnodes))
+        self.assertTrue(all(type(v) is float for v in out.values()))
+        self.assertEqual(connection.call_count, len(chunks))
+        for call in connection.call_args_list:
+            self.assertEqual(call.args, ("localhost", 9999))
+            self.assertEqual(call.kwargs, {"timeout": 60})
+        requests = conn.request.call_args_list
+        self.assertEqual(len(requests), len(chunks))
+        for call, chunk in zip(requests, chunks):
+            self.assertEqual(call.args, ("POST", "/v1/systemone"))
+            self.assertEqual(json.loads(call.kwargs["body"]), {
+                "model": "decision", "state": {"evidence": "facts"},
+                "questions": {n["id"]: {"type": "noul", "instructions": n["question"],
+                                        "criteria": n["criteria"]} for n in chunk}})
+        self.assertEqual(conn.close.call_count, len(chunks))
+
+    @unittest.mock.patch("theft_flow.http.client.HTTPConnection")
+    def test_nemotron_ask_batch_errors(self, connection):
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        qnodes = [n for n in self.fc["nodes"] if n["kind"] == "question"]
+        chunk_ids = [n["id"] for n in qnodes[:6]]
+
+        response.status = 502
+        with self.assertRaisesRegex(RuntimeError, "^nemotron: HTTP 502"):
+            tf.nemotron_ask_batch(self.fc, "facts")
+
+        response.status = 200
+        bad_payloads = [
+            {"model": "other", "answers": {}},
+            {"model": "decision", "answers": {}},
+            {"model": "decision", "answers": {nid: {"noul": 0.5} for nid in chunk_ids[:-1]}},
+        ]
+        for bad in (-0.1, 1.5, float("inf"), float("nan"), True, "0.5", None):
+            answers = {nid: {"noul": 0.5} for nid in chunk_ids}
+            answers[chunk_ids[0]] = {"noul": bad}
+            bad_payloads.append({"model": "decision", "answers": answers})
+        for payload in bad_payloads:
+            response.read.return_value = json.dumps(payload)
+            with self.subTest(payload=str(payload)[:40]), self.assertRaisesRegex(RuntimeError, "^nemotron:"):
+                tf.nemotron_ask_batch(self.fc, "facts")
+
+        response.read.return_value = "not json"
+        with self.assertRaisesRegex(RuntimeError, "^nemotron:"):
+            tf.nemotron_ask_batch(self.fc, "facts")
+        conn.request.side_effect = TimeoutError()
+        with self.assertRaisesRegex(RuntimeError, "^nemotron:"):
+            tf.nemotron_ask_batch(self.fc, "facts")
+
+    def test_make_nemotron_ask_caches(self):
+        qnodes = [n for n in self.fc["nodes"] if n["kind"] == "question"]
+        answers = {n["id"]: 0.75 for n in qnodes}
+        with unittest.mock.patch("theft_flow.nemotron_ask_batch",
+                                 return_value=answers) as batch:
+            ask = tf.make_nemotron_ask(self.fc, port=1234, chunk_size=6)
+            for node in qnodes[:10]:
+                self.assertEqual(ask("state-a", node), 0.75)
+            self.assertEqual(batch.call_count, 1)
+            self.assertEqual(batch.call_args.args, (self.fc, "state-a"))
+            self.assertEqual(batch.call_args.kwargs,
+                             {"host": "127.0.0.1", "port": 1234, "chunk_size": 6})
+            self.assertEqual(ask("state-b", qnodes[0]), 0.75)
+            self.assertEqual(batch.call_count, 2)
+
+    @unittest.mock.patch("theft_flow.http.client.HTTPConnection")
+    def test_make_nemotron_ask_default_lazy_calls_once_per_visited_node(self, connection):
+        with open(os.path.join(ROOT, "cases", "c03_lost_wallet.json"), encoding="utf-8") as f:
+            case = json.load(f)
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+
+        def read():
+            req = json.loads(conn.request.call_args.kwargs["body"])
+            nid = next(iter(req["questions"]))
+            return json.dumps({"model": "decision",
+                               "answers": {nid: {"noul": case["stub_answers"][nid]}}})
+        response.read.side_effect = read
+
+        ask = tf.make_nemotron_ask(self.fc, port=1234)
+        result = tf.run(self.fc, case["facts"], ask)
+        self.assertEqual(tf.compare(result, case["expected"]), [])
+        requested = [next(iter(json.loads(call.kwargs["body"])["questions"]))
+                     for call in conn.request.call_args_list]
+        self.assertEqual(requested, case["expected"]["path"])
+        self.assertEqual(len(requested), len(set(requested)))
+        self.assertEqual(conn.request.call_count, len(case["expected"]["path"]))
+        self.assertEqual(connection.call_count, 1)
+        state = self.fc["state_template"].format(facts=case["facts"])
+        ask(state, self.fc["nodes"][0])
+        self.assertEqual(conn.request.call_count, len(case["expected"]["path"]))
+
+    def test_nemotron_wiring_and_progress(self):
+        by_state = {self.fc["state_template"].format(facts=c["facts"]): c["stub_answers"]
+                    for c in _cases()}
+
+        def fake_batch(fc, state, **kwargs):
+            return {k: float(v) for k, v in by_state[state].items()}
+
+        with unittest.mock.patch("theft_flow.nemotron_ask_batch", side_effect=fake_batch) as batch:
+            with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                    unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(tf.main(["batch", "--nemotron", "--nemotron-batch"]), 0)
+            lines = [line for line in err.getvalue().splitlines() if line.startswith("[")]
+            self.assertEqual(len(lines), 9)
+            self.assertTrue(lines[0].startswith("[1/9] c01 -> "))
+            self.assertIn("Exact 9/9", out.getvalue())
+            self.assertGreater(batch.call_count, 0)
+            self.assertLessEqual(batch.call_count, 9 * 4)
+
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO), \
+                unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(tf.main(["batch", "--stub"]), 0)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_batch_text(self):
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(tf.main(["batch", "--stub"]), 0)
+        self.assertIn("Exact 9/9", out.getvalue())
+        self.assertIn("Terminal 9/9", out.getvalue())
+
+    def test_batch_json(self):
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(tf.main(["batch", "--stub", "--json"]), 0)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["summary"]["total"], 9)
+        self.assertEqual(data["summary"]["exact_matches"], 9)
+        self.assertEqual([r["case"] for r in data["cases"]], [c["id"] for c in _cases()])
+        self.assertTrue(all(r["matched"] for r in data["cases"]))
 
     def test_stdlib_imports_only(self):
         for path in (os.path.join(ROOT, "theft_flow.py"),

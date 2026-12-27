@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Thought-experiment flowchart runner for Penal Code art. 235 (theft). Stdlib only."""
 import argparse
+import http.client
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FLOWCHART = os.path.join(HERE, "flowchart.json")
@@ -145,6 +148,140 @@ def run(fc, facts, ask):
 def stub_ask(answers):
     def ask(state, node):
         return float(answers[node["id"]])
+    return ask
+
+
+def nemotron_ask(state, node, host="127.0.0.1", port=None):
+    if port is None:
+        port = os.getenv("THEFT_NEMOTRON_PORT") or os.getenv("HERMES_NEMOTRON_PORT") or 18947
+    try:
+        nid = node["id"]
+        question = {"type": "noul", "instructions": node["question"], "criteria": node["criteria"]}
+        body = {"model": "decision", "state": {"evidence": state}, "questions": {nid: question}}
+        conn = http.client.HTTPConnection(host, int(port), timeout=120)
+        try:
+            conn.request("POST", "/v1/systemone", body=json.dumps(body),
+                         headers={"Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f"nemotron: HTTP {response.status}")
+            data = json.loads(response.read())
+        finally:
+            conn.close()
+        if data["model"] != "decision":
+            raise RuntimeError("nemotron: unexpected model")
+        p = data["answers"][nid]["noul"]
+        if type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1:
+            raise RuntimeError("nemotron: invalid probability")
+        return float(p)
+    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, OverflowError) as e:
+        raise RuntimeError(f"nemotron: {type(e).__name__}") from e
+
+
+def nemotron_ask_batch(fc, state, host="127.0.0.1", port=None, chunk_size=6):
+    if port is None:
+        port = os.getenv("THEFT_NEMOTRON_PORT") or os.getenv("HERMES_NEMOTRON_PORT") or 18947
+    questions = [(n["id"], {"type": "noul", "instructions": n["question"],
+                            "criteria": n["criteria"]})
+                 for n in fc["nodes"] if n.get("kind") == "question"]
+    results = {}
+    try:
+        port = int(port)
+        for i in range(0, len(questions), chunk_size):
+            chunk = questions[i:i + chunk_size]
+            body = {"model": "decision", "state": {"evidence": state},
+                    "questions": dict(chunk)}
+            conn = http.client.HTTPConnection(host, port, timeout=60)
+            try:
+                conn.request("POST", "/v1/systemone", body=json.dumps(body),
+                             headers={"Content-Type": "application/json"})
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise RuntimeError(f"nemotron: HTTP {response.status}")
+                data = json.loads(response.read())
+            finally:
+                conn.close()
+            if data["model"] != "decision":
+                raise RuntimeError("nemotron: unexpected model")
+            answers = data["answers"]
+            for nid, _ in chunk:
+                p = answers[nid]["noul"]
+                if type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1:
+                    raise RuntimeError("nemotron: invalid probability")
+                results[nid] = float(p)
+    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, OverflowError) as e:
+        raise RuntimeError(f"nemotron: {type(e).__name__}") from e
+    return results
+
+
+def make_nemotron_ask(fc, host="127.0.0.1", port=None, chunk_size=1):
+    if chunk_size != 1:
+        cache = {}
+
+        def ask_batch(state, node):
+            if state not in cache:
+                cache[state] = nemotron_ask_batch(fc, state, host=host, port=port,
+                                                  chunk_size=chunk_size)
+            return cache[state][node["id"]]
+        return ask_batch
+
+    if port is None:
+        port = os.getenv("THEFT_NEMOTRON_PORT") or os.getenv("HERMES_NEMOTRON_PORT") or 18947
+    port = int(port)
+    cache = {}
+    conn = [None]
+
+    def drop_connection():
+        c = conn[0]
+        conn[0] = None
+        if c is not None:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def fetch(state, node):
+        nid = node["id"]
+        question = {"type": "noul", "instructions": node["question"],
+                    "criteria": node["criteria"]}
+        body = {"model": "decision", "state": {"evidence": state},
+                "questions": {nid: question}}
+        payload = json.dumps(body)
+        for attempt in (0, 1):
+            if conn[0] is None:
+                conn[0] = http.client.HTTPConnection(host, port, timeout=120)
+            c = conn[0]
+            try:
+                c.request("POST", "/v1/systemone", body=payload,
+                          headers={"Content-Type": "application/json"})
+                response = c.getresponse()
+                if response.status != 200:
+                    drop_connection()
+                    raise RuntimeError(f"nemotron: HTTP {response.status}")
+                raw = response.read()
+                break
+            except (http.client.RemoteDisconnected, http.client.BadStatusLine, OSError):
+                drop_connection()
+                if attempt == 1:
+                    raise
+        data = json.loads(raw)
+        if data["model"] != "decision":
+            raise RuntimeError("nemotron: unexpected model")
+        p = data["answers"][nid]["noul"]
+        if type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1:
+            raise RuntimeError("nemotron: invalid probability")
+        return float(p)
+
+    def ask(state, node):
+        cached = cache.setdefault(state, {})
+        nid = node["id"]
+        if nid not in cached:
+            try:
+                cached[nid] = fetch(state, node)
+            except (OSError, http.client.HTTPException, ValueError, TypeError,
+                    KeyError, OverflowError) as e:
+                raise RuntimeError(f"nemotron: {type(e).__name__}") from e
+        return cached[nid]
     return ask
 
 
@@ -312,6 +449,85 @@ def report(fc, result):
     return "\n".join(lines)
 
 
+def backend(fc, args, case):
+    if args.stub:
+        return stub_ask(case["stub_answers"])
+    if args.live:
+        return jev_ask
+    return make_nemotron_ask(fc, port=args.nemotron_port,
+                             chunk_size=6 if args.nemotron_batch else 1)
+
+
+def evaluate_case(fc, args, path):
+    row = dict(case=os.path.basename(path), title="", terminal=None, expected_terminal=None,
+               matched=False, mismatches=[], contested_count=0, contested_nodes=[], error=None)
+    try:
+        case = load(path)
+        errors = validate_case(case, fc, args.stub)
+        if errors:
+            raise ValueError(", ".join(errors))
+        row.update(case=case["id"], title=case.get("title", ""),
+                   expected_terminal=case["expected"]["terminal"])
+        result = run(fc, case["facts"], backend(fc, args, case))
+        mismatches = compare(result, case["expected"])
+        nodes = [item["node"] for item in result["contested"]]
+        row.update(terminal=result["terminal"], matched=not mismatches, mismatches=mismatches,
+                   contested_count=len(nodes), contested_nodes=nodes)
+    except KeyError as e:
+        row["error"] = "stub answer missing: %s" % e.args[0]
+    except (OSError, ValueError, RuntimeError, OverflowError) as e:
+        row["error"] = str(e)
+    return row
+
+
+def batch(fc, args):
+    paths = []
+    for target in args.targets or [os.path.join(HERE, "cases")]:
+        if os.path.isdir(target):
+            paths.extend(os.path.join(target, name) for name in sorted(os.listdir(target))
+                         if name.endswith(".json"))
+        else:
+            paths.append(target)
+    if not paths:
+        print("No JSON cases found", file=sys.stderr)
+        return 1 if args.stub else 3
+    if args.live:
+        print(LIVE_NOTICE, file=sys.stderr)
+    rows = []
+    progress = args.live or args.nemotron
+    for i, path in enumerate(paths, 1):
+        start = time.monotonic()
+        row = evaluate_case(fc, args, path)
+        rows.append(row)
+        if progress:
+            elapsed = time.monotonic() - start
+            print(f"[{i}/{len(paths)}] {row['case']} -> {row['terminal'] or '-'} ({elapsed:.1f}s)",
+                  file=sys.stderr, flush=True)
+    total = len(rows)
+    exact = sum(r["matched"] for r in rows)
+    terminal = sum(r["terminal"] is not None and r["terminal"] == r["expected_terminal"]
+                   for r in rows)
+    contested = sum(r["contested_count"] for r in rows)
+    errors = sum(r["error"] is not None for r in rows)
+    summary = dict(total=total, exact_matches=exact, exact_rate=exact / total,
+                   terminal_matches=terminal, terminal_rate=terminal / total,
+                   contested_count=contested, errors=errors)
+    if args.json:
+        print(json.dumps(dict(summary=summary, cases=rows), ensure_ascii=False, indent=2))
+    else:
+        print("Case | Terminal | Expected | Contested | Result")
+        for r in rows:
+            detail = r["error"] or "; ".join(r["mismatches"]) or "OK"
+            print(" | ".join([r["case"], r["terminal"] or "-", r["expected_terminal"] or "-",
+                              str(r["contested_count"]), detail]))
+        print(f"Total {total}  Exact {exact}/{total} ({exact/total:.1%})  "
+              f"Terminal {terminal}/{total} ({terminal/total:.1%})  "
+              f"Contested {contested}  Errors {errors}")
+    if args.stub:
+        return 0 if exact == total else 1
+    return 3 if errors else 0
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -324,10 +540,16 @@ def main(argv=None):
     rd.add_argument("--check", action="store_true")
     rn = sub.add_parser("run")
     rn.add_argument("case")
-    mode = rn.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--stub", action="store_true")
-    mode.add_argument("--live", action="store_true")
-    rn.add_argument("--json", action="store_true")
+    bt = sub.add_parser("batch")
+    bt.add_argument("targets", nargs="*")
+    for parser in (rn, bt):
+        mode = parser.add_mutually_exclusive_group(required=True)
+        mode.add_argument("--stub", action="store_true")
+        mode.add_argument("--live", action="store_true")
+        mode.add_argument("--nemotron", action="store_true")
+        parser.add_argument("--nemotron-port", type=int)
+        parser.add_argument("--nemotron-batch", action="store_true")
+        parser.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
     if args.cmd == "validate":
@@ -365,6 +587,8 @@ def main(argv=None):
         for e in errs:
             print(e, file=sys.stderr)
         return 1
+    if args.cmd == "batch":
+        return batch(fc, args)
     try:
         with open(args.case, encoding="utf-8") as f:
             case = json.load(f)
@@ -372,16 +596,14 @@ def main(argv=None):
         print("case file error: %s: %s" % (os.path.basename(args.case), type(e).__name__),
               file=sys.stderr)
         return 2
-    cerrs = validate_case(case, fc, not args.live)
+    cerrs = validate_case(case, fc, args.stub)
     if cerrs:
         for e in cerrs:
             print("case invalid: " + e, file=sys.stderr)
         return 2
     if args.live:
         print(LIVE_NOTICE, file=sys.stderr)
-        ask = jev_ask
-    else:
-        ask = stub_ask(case["stub_answers"])
+    ask = backend(fc, args, case)
     try:
         result = run(fc, case["facts"], ask)
     except KeyError as e:
@@ -391,13 +613,13 @@ def main(argv=None):
         print(str(e), file=sys.stderr)
         return 3
     result["case"] = case["id"]
-    result["mode"] = "live" if args.live else "stub"
+    result["mode"] = "live" if args.live else "nemotron" if args.nemotron else "stub"
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(report(fc, result))
     mismatches = compare(result, case["expected"])
-    if args.live:
+    if not args.stub:
         for m in mismatches:
             print("参考（不一致）: " + m, file=sys.stderr)
         return 0
