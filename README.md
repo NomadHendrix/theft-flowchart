@@ -1,5 +1,7 @@
 # 窃盗罪フローチャート（Jev 駆動・思考実験）
 
+English: [README.en.md](README.en.md)
+
 ## これは何か
 
 刑法235条（窃盗罪）の検討順をフローチャートにし、各分岐で「事実がその要件にあたるか」を判断モデル（Jev またはローカルの Nemotron Decision `/v1/systemone`）に確率で尋ねる思考実験です。判断が割れる分岐は「争いあり」として示し、条文・判例と代替経路を添えます。結論（有罪・無罪）は出しません。
@@ -206,6 +208,18 @@ python3 theft_flow.py batch --nemotron
 python3 theft_flow.py run --live cases/c02_bench.json
 ```
 
+## エージェント向けセットアッププロンプト
+
+Cursor、Antigravity、Codex、OpenCode などのコーディングエージェントにこのリポジトリを任せる際は、次のプロンプトをそのまま渡せます。
+
+```text
+You are working in the theft-flowchart repository (Python stdlib only). Before making edits:
+1. Read README.md (and README.en.md) and run `python3 theft_flow.py validate && python3 theft_flow.py readme --check && python3 -m unittest discover -s tests -v` to establish a clean baseline.
+2. Keep diffs minimal, preserve Python stdlib-only imports (tests enforce an import allowlist), and do not edit PLAN.md, REFERENCES.md, or README generated blocks (mermaid/sources) manually.
+3. Never commit secrets, personal data, or machine-specific home-directory paths, and never add unverified legal citations or tune thresholds to overfit single runs.
+4. After edits, re-run all verification commands and report exact output. If you edit Japanese text in README.md, polish and verify it with yomiyasu before finishing.
+```
+
 ## ライセンス
 
-本リポジトリのコード・文章・データは、CC0 1.0 Universal（[LICENSE](LICENSE)）の下でパブリックドメインに提供します。法令の条文と裁判所の判決は著作権法13条により権利の目的とならず、この対象ではありません。
+本リポジトリのコード・文章・データは CC0 1.0 Universal（[LICENSE](LICENSE)）の下でパブリックドメインに提供します。法令の条文と裁判所の判決は著作権法13条により権利の目的とならず、この対象ではありません。
