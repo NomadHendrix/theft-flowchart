@@ -208,16 +208,16 @@ python3 theft_flow.py batch --nemotron
 python3 theft_flow.py run --live cases/c02_bench.json
 ```
 
-## エージェント向けセットアッププロンプト
+## エージェントにセットアップを頼む
 
-Cursor、Antigravity、Codex、OpenCode などのコーディングエージェントにこのリポジトリを任せる際は、次のプロンプトをそのまま渡せます。
+このリポジトリを手元で試したいときは、Cursor、Antigravity、Codex、OpenCode、Claude Code などのエージェントに次のプロンプトをそのまま渡せます。
 
 ```text
-You are working in the theft-flowchart repository (Python stdlib only). Before making edits:
-1. Read README.md (and README.en.md) and run `python3 theft_flow.py validate && python3 theft_flow.py readme --check && python3 -m unittest discover -s tests -v` to establish a clean baseline.
-2. Keep diffs minimal, preserve Python stdlib-only imports (tests enforce an import allowlist), and do not edit PLAN.md, REFERENCES.md, or README generated blocks (mermaid/sources) manually.
-3. Never commit secrets, personal data, or machine-specific home-directory paths, and never add unverified legal citations or tune thresholds to overfit single runs.
-4. After edits, re-run all verification commands and report exact output. If you edit Japanese text in README.md, polish and verify it with yomiyasu before finishing.
+https://github.com/NomadHendrix/theft-flowchart をセットアップして試させてください。
+1. リポジトリを clone し、Python 3 が使えることを確認してください（標準ライブラリのみのため追加インストールは不要です）。
+2. `python3 theft_flow.py validate` と `python3 theft_flow.py batch --stub` を実行して動作を確認してください。
+3. `python3 theft_flow.py run --stub cases/c02_bench.json` を実行し、争いありの分岐や出典がどう表示されるか出力を見せてください。
+4. ローカルの Nemotron Decision サーバ（既定 `127.0.0.1:18947`、`/v1/systemone`）または `jev` CLI が使えるか確認し、使える場合は架空の事例で `--nemotron` や `--live` を試すか私に聞いてください（実在の個人情報や出来事は外部 API に送らないこと）。
 ```
 
 ## ライセンス

@@ -70,14 +70,14 @@ python3 theft_flow.py run --live cases/c02_bench.json
 
 ## Agent Setup Prompt
 
-> Copy-paste this into Cursor, Antigravity, Codex, or OpenCode to work on this repository:
+> Copy-paste this into your coding agent (Cursor, Antigravity, Codex, OpenCode, Claude Code, etc.) to clone, set up, and try this repo right away:
 
 ```text
-You are working in the theft-flowchart repository (Python stdlib only). Before making edits:
-1. Read README.md (and README.en.md) and run `python3 theft_flow.py validate && python3 theft_flow.py readme --check && python3 -m unittest discover -s tests -v` to establish a clean baseline.
-2. Keep diffs minimal, preserve Python stdlib-only imports (tests enforce an import allowlist), and do not edit PLAN.md, REFERENCES.md, or README generated blocks (mermaid/sources) manually.
-3. Never commit secrets, personal data, or machine-specific home-directory paths, and never add unverified legal citations or tune thresholds to overfit single runs.
-4. After edits, re-run all verification commands and report exact output. If you edit Japanese text in README.md, polish and verify it with yomiyasu before finishing.
+Set up and let me try https://github.com/NomadHendrix/theft-flowchart:
+1. Clone the repo and verify Python 3 is available (stdlib only—no pip install needed).
+2. Run `python3 theft_flow.py validate` and `python3 theft_flow.py batch --stub` to confirm everything works locally.
+3. Run `python3 theft_flow.py run --stub cases/c02_bench.json` and show me the full Japanese report so I can see how contested branches and citations look.
+4. Check whether I have a local Nemotron Decision `/v1/systemone` server (default `127.0.0.1:18947`) or the `jev` CLI available; if so, ask before running `--nemotron` or `--live` on fictional cases only (never send real personal data to external APIs).
 ```
 
 ## License
